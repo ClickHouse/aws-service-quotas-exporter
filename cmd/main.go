@@ -24,7 +24,7 @@ var opts struct {
 	Region                      string        `long:"region" short:"r" env:"AWS_REGION" required:"true" description:"AWS region name"`
 	Profile                     string        `long:"profile" short:"f" env:"AWS_PROFILE" default:"" description:"Named AWS profile to be used"`
 	RefreshPeriod               int           `long:"refresh-period" default:"360" description:"Refresh period in seconds"`
-	RefreshTimeout              time.Duration `long:"refresh-timeout" default:"5m" description:"Maximum duration of one refresh of all quotas and usage (0 disables)"`
+	RefreshTimeout              time.Duration `long:"refresh-timeout" default:"0" description:"Maximum duration of one refresh of all quotas and usage (0 disables)"`
 	IncludeAWSTags              []string      `long:"include-aws-tag" description:"The aws resource tags to include as labels for returned metrics"`
 	EnableVpcEndpoints          bool          `long:"enable-vpc-endpoints" description:"Enable VPC endpoint quota monitoring"`
 	EnableVpcsPerRegion         bool          `long:"enable-vpcs-per-region" description:"Enable VPCs per region quota monitoring"`

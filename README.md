@@ -185,7 +185,7 @@ Example IAM policy
 | -p         | --port             | N/A         | Port on which to serve metrics                                             |
 | -r         | --region           | AWS_REGION  | AWS region                                                                 |
 | -f         | --profile          | AWS_PROFILE | Named AWS profile                                                          |
-| N/A        | --refresh-timeout  | N/A         | Maximum duration of one refresh, defaults to 5m. Set to 0 to disable      |
+| N/A        | --refresh-timeout  | N/A         | Maximum duration of one refresh. 0 (the default) disables the deadline      |
 | N/A        | --include-aws-tag  | N/A         | The aws resource tags to include as labels for returned metrics            |
 | N/A        | --enable-vpc-endpoints | N/A     | Enable VPC endpoint quota monitoring                                       |
 | N/A        | --enable-vpcs-per-region | N/A   | Enable VPCs per region quota monitoring                                    |
