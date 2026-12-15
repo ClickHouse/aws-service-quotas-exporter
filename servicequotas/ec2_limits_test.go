@@ -1,6 +1,7 @@
 package servicequotas
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -275,7 +276,7 @@ func TestStandardInstancesCPUsWithError(t *testing.T) {
 		DescribeInstancesResponse: nil,
 	}
 
-	cpus, err := standardInstancesCPUs(mockClient, true)
+	cpus, err := standardInstancesCPUs(context.Background(), mockClient, true)
 
 	assert.Error(t, err)
 	assert.Equal(t, int64(0), cpus)
@@ -313,7 +314,7 @@ func TestStandardInstancesCPUsFilters(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mockClient := &mockEC2Client{err: nil, DescribeInstancesResponse: nil}
 
-			cpus, err := standardInstancesCPUs(mockClient, tc.spotInstances)
+			cpus, err := standardInstancesCPUs(context.Background(), mockClient, tc.spotInstances)
 
 			assert.NoError(t, err)
 			assert.Equal(t, int64(0), cpus)
@@ -358,7 +359,7 @@ func TestStandardInstancesCPUs(t *testing.T) {
 		},
 	}
 
-	cpus, err := standardInstancesCPUs(mockClient, false)
+	cpus, err := standardInstancesCPUs(context.Background(), mockClient, false)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(12), cpus)
 }
@@ -378,24 +379,62 @@ func TestAvailableIpsPerSubnetUsageWithError(t *testing.T) {
 }
 
 func TestAvailableIpsPerSubnetUsageWithInvalidCidrConversion(t *testing.T) {
+	testCases := []struct {
+		name      string
+		cidrBlock *string
+	}{
+		{name: "InvalidCIDR", cidrBlock: aws.String("invalid-cidr")},
+		{name: "NilCIDR", cidrBlock: nil},
+		{name: "EmptyCIDR", cidrBlock: aws.String("")},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockClient := &mockEC2Client{
+				DescribeSubnetsResponse: &ec2.DescribeSubnetsOutput{
+					Subnets: []types.Subnet{{
+						AvailabilityZone:        aws.String("eu-west-1"),
+						AvailableIpAddressCount: aws.Int32(4096),
+						CidrBlock:               tc.cidrBlock,
+						SubnetId:                aws.String("subnet-id"),
+					}},
+				},
+			}
+			check := AvailableIpsPerSubnetUsageCheck{mockClient}
+			usage, err := check.Usage()
+
+			assert.Error(t, err)
+			assert.True(t, errors.Is(err, ErrFailedToConvertCidr))
+			assert.Nil(t, usage)
+		})
+	}
+}
+
+func TestAvailableIpsPerSubnetUsageSkipsIpv6Native(t *testing.T) {
 	mockClient := &mockEC2Client{
 		DescribeSubnetsResponse: &ec2.DescribeSubnetsOutput{
 			Subnets: []types.Subnet{
+				{SubnetId: aws.String("subnet-ipv6"), Ipv6Native: aws.Bool(true)},
 				{
-					AvailabilityZone:        aws.String("eu-west-1"),
-					AvailableIpAddressCount: aws.Int32(4096),
-					CidrBlock:               aws.String("invalid-cidr"),
-					SubnetId:                aws.String("subnet-id"),
+					SubnetId:                aws.String("subnet-ipv4"),
+					CidrBlock:               aws.String("10.0.0.0/24"),
+					AvailableIpAddressCount: aws.Int32(16),
 				},
 			},
 		},
 	}
 	check := AvailableIpsPerSubnetUsageCheck{mockClient}
+
 	usage, err := check.Usage()
 
-	assert.Error(t, err)
-	assert.True(t, errors.Is(err, ErrFailedToConvertCidr))
-	assert.Nil(t, usage)
+	assert.NoError(t, err)
+	assert.Equal(t, []QuotaUsage{{
+		Name:         availableIPsPerSubnetName,
+		ResourceName: aws.String("subnet-ipv4"),
+		Description:  availableIPsPerSubnetDesc,
+		Usage:        240,
+		Quota:        256,
+	}}, usage)
 }
 
 func TestAvailableIpsPerSubnetUsage(t *testing.T) {

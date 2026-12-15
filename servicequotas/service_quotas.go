@@ -104,6 +104,19 @@ type UsageCheck interface {
 	Usage() ([]QuotaUsage, error)
 }
 
+// ContextUsageCheck is a UsageCheck that accepts caller cancellation.
+type ContextUsageCheck interface {
+	UsageCheck
+	UsageContext(context.Context) ([]QuotaUsage, error)
+}
+
+func usageWithContext(ctx context.Context, check UsageCheck) ([]QuotaUsage, error) {
+	if contextCheck, ok := check.(ContextUsageCheck); ok {
+		return contextCheck.UsageContext(ctx)
+	}
+	return check.Usage()
+}
+
 // QuotasOptions configures optional usage checks
 type QuotasOptions struct {
 	// EnableVpcEndpointChecks enables VPC endpoint quota monitoring
@@ -244,16 +257,26 @@ type QuotasInterface interface {
 	QuotasAndUsage() ([]QuotaUsage, error)
 }
 
+// ContextQuotasInterface is a QuotasInterface that accepts caller cancellation.
+type ContextQuotasInterface interface {
+	QuotasInterface
+	QuotasAndUsageContext(context.Context) ([]QuotaUsage, error)
+}
+
 // NewServiceQuotas creates a ServiceQuotas for `region` and `profile`
 // or returns an error. Note that the ServiceQuotas will only return
 // usage and quotas for the service quotas with implemented usage checks
 func NewServiceQuotas(region, profile string, quotasOpts ...QuotasOptions) (QuotasInterface, error) {
+	return NewServiceQuotasWithContext(context.Background(), region, profile, quotasOpts...)
+}
+
+// NewServiceQuotasWithContext creates a ServiceQuotas using ctx for AWS setup.
+func NewServiceQuotasWithContext(ctx context.Context, region, profile string, quotasOpts ...QuotasOptions) (ContextQuotasInterface, error) {
 	validRegion, isChina, partitionID := isValidRegion(region)
 	if !validRegion {
 		return nil, fmt.Errorf("%w: failed to create ServiceQuotas", ErrInvalidRegion)
 	}
 
-	ctx := context.TODO()
 	loadOpts := []func(*config.LoadOptions) error{
 		config.WithRegion(region),
 		// The Service Quotas API has a low request rate limit and this
@@ -326,7 +349,7 @@ func isValidRegion(region string) (bool, bool, string) {
 	return true, partitionID == awsCnPartitionID, partitionID
 }
 
-func (s *ServiceQuotas) quotasForService(service string) ([]QuotaUsage, error) {
+func (s *ServiceQuotas) quotasForService(ctx context.Context, service string) ([]QuotaUsage, error) {
 	serviceQuotaUsages := []QuotaUsage{}
 
 	quotasService := s.quotasService
@@ -337,17 +360,17 @@ func (s *ServiceQuotas) quotasForService(service string) ([]QuotaUsage, error) {
 	params := &awsservicequotas.ListServiceQuotasInput{ServiceCode: aws.String(service)}
 	paginator := awsservicequotas.NewListServiceQuotasPaginator(quotasService, params)
 	for paginator.HasMorePages() {
-		page, err := paginator.NextPage(context.TODO())
+		page, err := paginator.NextPage(ctx)
 		if err != nil {
 			return nil, &CheckError{
 				Check: "list_service_quotas_" + service,
-				Err:   fmt.Errorf("%w: %s", ErrFailedToListQuotas, err),
+				Err:   fmt.Errorf("%w: %w", ErrFailedToListQuotas, err),
 			}
 		}
 
 		for _, quota := range page.Quotas {
 			if check, ok := s.serviceQuotasUsageChecks[*quota.QuotaCode]; ok {
-				quotaUsages, err := check.Usage()
+				quotaUsages, err := usageWithContext(ctx, check)
 				if err != nil {
 					return nil, &CheckError{Check: usageCheckName(check), Err: err}
 				}
@@ -365,11 +388,16 @@ func (s *ServiceQuotas) quotasForService(service string) ([]QuotaUsage, error) {
 
 // QuotasAndUsage returns a slice of `QuotaUsage` or an error
 func (s *ServiceQuotas) QuotasAndUsage() ([]QuotaUsage, error) {
+	return s.QuotasAndUsageContext(context.Background())
+}
+
+// QuotasAndUsageContext returns quota usage while honouring ctx.
+func (s *ServiceQuotas) QuotasAndUsageContext(ctx context.Context) ([]QuotaUsage, error) {
 	allQuotaUsages := []QuotaUsage{}
 
 	if !s.isAwsChina {
 		for _, service := range s.services {
-			serviceQuotas, err := s.quotasForService(service)
+			serviceQuotas, err := s.quotasForService(ctx, service)
 			if err != nil {
 				return nil, err
 			}
@@ -379,7 +407,7 @@ func (s *ServiceQuotas) QuotasAndUsage() ([]QuotaUsage, error) {
 	}
 
 	for _, check := range s.otherUsageChecks {
-		quotas, err := check.Usage()
+		quotas, err := usageWithContext(ctx, check)
 		if err != nil {
 			return nil, &CheckError{Check: usageCheckName(check), Err: err}
 		}

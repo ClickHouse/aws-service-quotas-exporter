@@ -29,12 +29,17 @@ type ASGUsageCheck struct {
 // instances per ASG and the current number of "running" instances per
 // ASG.
 func (c *ASGUsageCheck) Usage() ([]QuotaUsage, error) {
+	return c.UsageContext(context.Background())
+}
+
+// UsageContext propagates ctx to AWS requests.
+func (c *ASGUsageCheck) UsageContext(ctx context.Context) ([]QuotaUsage, error) {
 	quotaUsages := []QuotaUsage{}
 
 	params := &autoscaling.DescribeAutoScalingGroupsInput{}
 	paginator := autoscaling.NewDescribeAutoScalingGroupsPaginator(c.client, params)
 	for paginator.HasMorePages() {
-		page, err := paginator.NextPage(context.TODO())
+		page, err := paginator.NextPage(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s", ErrFailedToGetUsage, err)
 		}

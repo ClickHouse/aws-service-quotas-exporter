@@ -12,7 +12,7 @@ import (
 
 func TestInterfaceVpcEndpointsPerVpcUsageWithError(t *testing.T) {
 	mockClient := &mockEC2Client{
-		err:                            errors.New("some err"),
+		err:                          errors.New("some err"),
 		DescribeVpcEndpointsResponse: nil,
 	}
 

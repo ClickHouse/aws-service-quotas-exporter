@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsservicequotas "github.com/aws/aws-sdk-go-v2/service/servicequotas"
@@ -30,6 +31,13 @@ func (m *mockServiceQuotasClient) ListServiceQuotas(_ context.Context, input *aw
 	return &awsservicequotas.ListServiceQuotasOutput{}, nil
 }
 
+type blockingServiceQuotasClient struct{}
+
+func (blockingServiceQuotasClient) ListServiceQuotas(ctx context.Context, _ *awsservicequotas.ListServiceQuotasInput, _ ...func(*awsservicequotas.Options)) (*awsservicequotas.ListServiceQuotasOutput, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
 type UsageCheckMock struct {
 	err    error
 	usages []QuotaUsage
@@ -54,6 +62,33 @@ func TestQuotasAndUsageWithError(t *testing.T) {
 	assert.True(t, errors.As(err, &checkErr))
 	assert.Equal(t, "list_service_quotas_ec2", checkErr.Check)
 	assert.Nil(t, quotasAndUsage)
+}
+
+func TestQuotasAndUsagePropagatesContextDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	serviceQuotas := ServiceQuotas{
+		quotasService: blockingServiceQuotasClient{},
+		services:      []string{"ec2"},
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := serviceQuotas.QuotasAndUsageContext(ctx)
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		assert.True(t, errors.Is(err, context.DeadlineExceeded))
+		assert.True(t, errors.Is(err, ErrFailedToListQuotas))
+		var checkErr *CheckError
+		assert.True(t, errors.As(err, &checkErr))
+		if checkErr != nil {
+			assert.Equal(t, "list_service_quotas_ec2", checkErr.Check)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nested quota request did not receive the deadline")
+	}
 }
 
 func TestQuotasAndUsageWithUsageError(t *testing.T) {
